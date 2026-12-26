@@ -1,0 +1,12 @@
+[
+  {"ticket": "What is the annual renewal refund window?", "expected": ["Subscription refunds", "Annual renewals"]},
+  {"ticket": "How do I cancel my monthly subscription before the next payment?", "expected": ["Subscription refunds", "Monthly subscriptions"]},
+  {"ticket": "How long does the password reset link last?", "expected": ["Account access", "Password resets"]},
+  {"ticket": "The sign-in link never showed up in my inbox.", "expected": ["Account access", "Missing reset emails"]},
+  {"ticket": "My order is overdue; when should you investigate?", "expected": ["Shipping and delivery", "Delayed orders"]},
+  {"ticket": "Can I change the shipping address before dispatch?", "expected": ["Shipping and delivery", "Address changes"]},
+  {"ticket": "I need receipts for bookkeeping", "expected": ["Invoice guide", "Download invoices"]},
+  {"ticket": "How can I stop automatic yearly billing?", "expected": ["Subscription cancellation", "Turn off auto-renewal"]},
+  {"ticket": "Hi, does your company offer a lifetime warranty for accessories purchased from a reseller?", "expected": null},
+  {"ticket": "Do you offer bicycle repair classes?", "expected": null}
+]

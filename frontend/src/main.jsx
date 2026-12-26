@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   AlertCircle, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown,
   CircleHelp, ClipboardCopy, Clock3, FileText, Headphones, Layers3, PenLine,
-  Plus, RotateCw, Save, Sparkles, Upload,
+  Plus, RotateCw, Save, Search, Sparkles, Upload,
 } from 'lucide-react';
 import { request, send } from './api';
 import './style.css';
@@ -26,17 +26,32 @@ function PageHeading({ title, children }) {
   return <header className="page-heading"><h1>{title}</h1><p>{children}</p></header>;
 }
 
-function Sources({ result, mode }) {
-  const sources = result?.sources ?? [];
-  const generated = result?.status === 'draft_ready';
+const retrievalLabels = {
+  keyword: 'Keyword match',
+  semantic: 'Semantic match',
+  both: 'Keyword and semantic match',
+};
+
+function Sources({ result, searchResult, showSearch, setShowSearch, config }) {
+  const displayed = showSearch ? searchResult : result;
+  const sources = displayed?.sources ?? [];
+  const generated = displayed?.status === 'draft_ready';
   return (
     <aside className="source-column">
       <section className="card sources" aria-label="Policy sources">
         <div className="card-header">
           <span className="icon-tile"><BookOpen size={18} /></span>
-          <div><h2>Policy sources</h2><p>{generated ? 'Citations for this reply' : 'Excerpts from your knowledge library'}</p></div>
+          <div><h2>Policy sources</h2><p>{generated ? 'Citations for this reply'
+            : showSearch ? (config?.retrieval_mode === 'hybrid' ? 'Hybrid search results' : 'Keyword search results')
+              : 'Excerpts from your knowledge library'}</p></div>
           {!!sources.length && <span className="count">{sources.length}</span>}
         </div>
+        {result && searchResult && <div className="source-switch" role="group" aria-label="Policy source view">
+          <button type="button" className="sample-button" aria-pressed={showSearch}
+            onClick={() => setShowSearch(true)}>Search results</button>
+          <button type="button" className="sample-button" aria-pressed={!showSearch}
+            onClick={() => setShowSearch(false)}>Reply sources</button>
+        </div>}
         {sources.length ? (
           <div className="source-list">
             {sources.map((source, index) => (
@@ -46,22 +61,25 @@ function Sources({ result, mode }) {
                   <span><strong>{source.title}</strong><small>{source.section}</small></span>
                   <ChevronDown size={16} className="chevron" />
                 </summary>
-                <div className="excerpt">{source.text}</div>
+                <div className="excerpt">
+                  {source.retrieval && <div className="retrieval-label">{retrievalLabels[source.retrieval]}</div>}
+                  {source.text}
+                </div>
               </details>
             ))}
           </div>
         ) : (
           <div className="source-empty">
             <span className="empty-icon"><Layers3 size={26} strokeWidth={1.55} /></span>
-            <strong>{result ? 'No matching passages' : 'Sources will appear here'}</strong>
-            <p>{result ? 'Review the ticket and add any applicable policy to the library.'
-              : 'Generate a draft to see the policy passages behind the response.'}</p>
+            <strong>{displayed ? 'No matching passages' : 'Sources will appear here'}</strong>
+            <p>{displayed ? 'Review the ticket and add any applicable policy to the library.'
+              : 'Search policies or generate a draft to see relevant excerpts.'}</p>
           </div>
         )}
       </section>
       <div className="source-tip">
         <CircleHelp size={18} /><div><strong>Review before sharing</strong>
-          <p>{mode === 'groq' ? 'Ticket text and retrieved excerpts are sent to Groq. Check the excerpts before sharing a reply.'
+          <p>{config?.mode === 'groq' ? 'Generating a draft sends the ticket and retrieved excerpts to Groq. Check the excerpts before sharing a reply.'
             : 'Check the policy excerpts and edit the reply before sharing it with a customer.'}</p>
         </div>
       </div>
@@ -74,6 +92,8 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [failed, setFailed] = useState(false);
+  const [searchResult, setSearchResult] = useState(null);
+  const [showSearch, setShowSearch] = useState(false);
   const draftArea = useRef(null);
   const active = useRef(false);
   useEffect(() => {
@@ -81,6 +101,21 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
     return () => { active.current = false; };
   }, []);
   const canSave = Boolean(result && reply.trim() && (!result.saved || reply !== result.draft));
+
+  async function searchPolicies() {
+    setError('');
+    setPending('search');
+    try {
+      const item = await send('/policies/search', 'POST', { ticket });
+      if (!active.current) return;
+      setSearchResult(item);
+      setShowSearch(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPending('');
+    }
+  }
 
   async function generate(manual = false) {
     setError('');
@@ -91,6 +126,7 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
       if (!active.current) return;
       setResult(item);
       setReply(item.draft);
+      setShowSearch(false);
       setFailed(false);
       requestAnimationFrame(() => draftArea.current?.focus({ preventScroll: true }));
     } catch (err) {
@@ -132,6 +168,8 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
     setError('');
     setFeedback('');
     setFailed(false);
+    setSearchResult(null);
+    setShowSearch(false);
     setTicket(sample.ticket);
     setResult(null);
     setReply('');
@@ -155,7 +193,13 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
               <label className="field-label" htmlFor="ticket">Customer message</label>
               <textarea id="ticket" maxLength={6000} value={ticket} disabled={!!pending}
                 placeholder="Paste a customer message here…"
-                onChange={(event) => { setTicket(event.target.value); setFailed(false); setError(''); }} />
+                onChange={(event) => {
+                  setTicket(event.target.value);
+                  setSearchResult(null);
+                  setShowSearch(false);
+                  setFailed(false);
+                  setError('');
+                }} />
               <div className="char-count">{ticket.length.toLocaleString()} / 6,000</div>
               <div className="sample-row">
                 {Object.entries(config?.samples ?? {}).map(([key, sample]) => (
@@ -167,6 +211,9 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
             <div className="card-footer">
               <button className="primary-button" type="button" disabled={!ticket.trim() || !!pending} onClick={() => generate()}>
                 <Sparkles size={17} /> {pending === 'generate' ? 'Generating…' : 'Generate draft'}
+              </button>
+              <button className="secondary-button" type="button" disabled={!ticket.trim() || !!pending} onClick={searchPolicies}>
+                <Search size={16} /> {pending === 'search' ? 'Searching…' : 'Search policies'}
               </button>
               {failed && <button className="secondary-button" type="button" disabled={!!pending || !ticket.trim()}
                 onClick={() => generate(true)}>Write manually</button>}
@@ -204,7 +251,8 @@ function Workspace({ config, ticket, setTicket, result, setResult, reply, setRep
             </section>
           )}
         </div>
-        <Sources result={result} mode={config?.mode} />
+        <Sources result={result} searchResult={searchResult} showSearch={showSearch}
+          setShowSearch={setShowSearch} config={config} />
       </div>
     </>
   );
