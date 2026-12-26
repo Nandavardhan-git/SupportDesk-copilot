@@ -41,10 +41,10 @@ def parse_document(filename: str, text: str):
         if heading:
             flush()
             if heading[1] == "#" and not found_title and not passages:
-                title = heading[2]
+                title = heading[2][:120]
                 found_title = True
             else:
-                section = heading[2]
+                section = heading[2][:160]
         elif line.strip():
             paragraph.append(line)
         else:

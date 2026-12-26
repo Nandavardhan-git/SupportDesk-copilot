@@ -401,7 +401,7 @@ function App() {
             </button>
           ))}
         </nav>
-        {config && <div className="mode"><span className="mode-dot" /> {config.mode === 'groq' ? 'Groq connected' : 'Local demo mode'}</div>}
+        {config && <div className="mode"><span className="mode-dot" /> {config.mode === 'groq' ? 'Groq mode' : 'Local demo mode'}</div>}
       </aside>
       <main>
         <div className="main-inner">

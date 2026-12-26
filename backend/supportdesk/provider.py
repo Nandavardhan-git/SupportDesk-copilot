@@ -2,7 +2,7 @@ import json
 from typing import Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from .models import Source
 
@@ -85,7 +85,7 @@ class GroqProvider:
         try:
             content = response.json()["choices"][0]["message"]["content"]
             return GeneratedReply.model_validate_json(content)
-        except (ValueError, KeyError, IndexError, TypeError, ValidationError) as error:
+        except (ValueError, KeyError, IndexError, TypeError) as error:
             raise ProviderError("Groq returned an invalid response. Try again or write a reply manually.") from error
 
 
