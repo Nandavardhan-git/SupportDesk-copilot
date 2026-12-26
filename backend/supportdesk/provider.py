@@ -15,6 +15,10 @@ SAMPLES = {
         "label": "Password reset",
         "ticket": "Hi, I forgot my password. How can I reset it, and when does the reset link expire?",
     },
+    "receipts": {
+        "label": "Bookkeeping receipts",
+        "ticket": "I need receipts for bookkeeping",
+    },
     "uncovered": {
         "label": "Uncovered request",
         "ticket": "Hi, does your company offer a lifetime warranty for accessories purchased from a reseller?",
@@ -62,7 +66,7 @@ class GroqProvider:
             "messages": [
                 {"role": "system", "content": INSTRUCTIONS},
                 {"role": "user", "content": json.dumps({
-                    "ticket": ticket, "passages": [source.model_dump() for source in sources],
+                    "ticket": ticket, "passages": [source.model_dump(exclude={"retrieval"}) for source in sources],
                 }, ensure_ascii=False)},
             ],
             "max_completion_tokens": 1800,

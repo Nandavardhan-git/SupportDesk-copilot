@@ -27,7 +27,7 @@ class FakeProvider:
 
 @pytest.fixture
 def demo(tmp_path):
-    with TestClient(create_app(tmp_path / "demo.sqlite3", DemoProvider())) as client:
+    with TestClient(create_app(tmp_path / "demo.sqlite3", DemoProvider(), retrieval_mode="keyword")) as client:
         yield client
 
 
@@ -63,7 +63,7 @@ def test_demo_annual_refund_and_snapshots(demo):
 
 def test_search_indexes_upload_and_replace(tmp_path):
     provider = FakeProvider()
-    with TestClient(create_app(tmp_path / "search.sqlite3", provider)) as client:
+    with TestClient(create_app(tmp_path / "search.sqlite3", provider, retrieval_mode="keyword")) as client:
         upload = client.post("/api/documents", files={"file": ("guide.md", b"# Add-ons\n\n## Router\nKitesurf telemetry")})
         assert upload.status_code == 201
         document_id = upload.json()["id"]
@@ -82,7 +82,7 @@ def test_search_indexes_upload_and_replace(tmp_path):
 
 def test_uncovered_ticket_skips_provider(tmp_path):
     provider = FakeProvider()
-    with TestClient(create_app(tmp_path / "uncovered.sqlite3", provider)) as client:
+    with TestClient(create_app(tmp_path / "uncovered.sqlite3", provider, retrieval_mode="keyword")) as client:
         response = client.post("/api/drafts/generate", json={"ticket": SAMPLES["uncovered"]["ticket"]})
         assert response.json()["status"] == "manual_review"
         assert response.json()["sources"] == []
@@ -92,7 +92,7 @@ def test_uncovered_ticket_skips_provider(tmp_path):
 @pytest.mark.parametrize("mode, expected", [("invalid", "invalid citation"), ("failure", "Provider unavailable")])
 def test_provider_errors_preserve_manual_review_path(tmp_path, mode, expected):
     provider = FakeProvider(mode)
-    with TestClient(create_app(tmp_path / "errors.sqlite3", provider)) as client:
+    with TestClient(create_app(tmp_path / "errors.sqlite3", provider, retrieval_mode="keyword")) as client:
         response = client.post("/api/drafts/generate", json={"ticket": ANNUAL})
         assert response.status_code == 502
         assert expected in response.json()["detail"]
@@ -115,14 +115,14 @@ def test_provider_errors_preserve_manual_review_path(tmp_path, mode, expected):
 def test_rejected_uploads(demo, filename, payload, expected):
     response = demo.post("/api/documents", files={"file": (filename, payload)})
     assert response.status_code == expected
-    assert len(demo.get("/api/documents").json()) == 3
+    assert len(demo.get("/api/documents").json()) == 5
 
 
 def test_groq_request_and_schema(tmp_path, monkeypatch):
     def fake_post(url, *, json, headers, timeout):
         assert url == "https://api.groq.com/openai/v1/chat/completions"
         assert headers["Authorization"] == "Bearer test-key"
-        assert json["model"] == "openai/gpt-oss-20b"
+        assert json["model"] == "openai/gpt-oss-120b"
         assert json["response_format"]["json_schema"]["strict"]
         assert ANNUAL in json["messages"][1]["content"]
         return httpx.Response(
@@ -131,7 +131,7 @@ def test_groq_request_and_schema(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    with TestClient(create_app(tmp_path / "groq.sqlite3", GroqProvider("test-key", "openai/gpt-oss-20b"))) as client:
+    with TestClient(create_app(tmp_path / "groq.sqlite3", GroqProvider("test-key", "openai/gpt-oss-120b"), retrieval_mode="keyword")) as client:
         reply = client.post("/api/drafts/generate", json={"ticket": ANNUAL}).json()
         assert reply["status"] == "manual_review"
         assert reply["reason"] == "Check policy"

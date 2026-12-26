@@ -13,6 +13,7 @@ STOP_WORDS = set(
     "our please so the their them there they this to up was we were what when "
     "where which who will with would you your hey thanks thank".split()
 )
+HYBRID_SEEDS = {"invoice-guide.md", "subscription-cancellation.md"}
 WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
@@ -86,11 +87,25 @@ class Database:
                 );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY);
             """)
-            seeded = db.execute("INSERT OR IGNORE INTO settings VALUES ('seeded')").rowcount
-            if seeded:
-                for file in sorted(POLICIES.glob("*.md")):
-                    title, passages = parse_document(file.name, file.read_text(encoding="utf-8"))
-                    self._write_document(db, file.name, title, passages)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS passage_embeddings (
+                    passage_id INTEGER NOT NULL REFERENCES passages(id) ON DELETE CASCADE,
+                    model TEXT NOT NULL, vector BLOB NOT NULL,
+                    PRIMARY KEY (passage_id, model)
+                )
+            """)
+            self._seed(db, "seeded", sorted(file.name for file in POLICIES.glob("*.md")
+                                            if file.name not in HYBRID_SEEDS))
+            self._seed(db, "hybrid_demo_seeded", sorted(HYBRID_SEEDS))
+
+    def _seed(self, db, key, filenames):
+        if not db.execute("INSERT OR IGNORE INTO settings VALUES (?)", (key,)).rowcount:
+            return
+        for name in filenames:
+            if db.execute("SELECT 1 FROM documents WHERE filename = ?", (name,)).fetchone():
+                continue
+            title, passages = parse_document(name, (POLICIES / name).read_text(encoding="utf-8"))
+            self._write_document(db, name, title, passages)
 
     def _write_document(self, db, filename, title, passages, document_id=None):
         if document_id is None:
@@ -144,22 +159,51 @@ class Database:
             )
             return {**dict(row), "passages": [dict(passage) for passage in passages]}
 
-    def search(self, ticket: str):
+    def search(self, ticket: str, limit: int = 5):
+        with self.connect() as db:
+            return self._keyword_search(db, ticket, limit)
+
+    @staticmethod
+    def _keyword_search(db, ticket: str, limit: int):
         counts = Counter(word for word in WORD.findall(ticket.lower())
                          if len(word) > 2 and word not in STOP_WORDS)
         terms = [word for word, _ in counts.most_common(30)]
         if not terms:
             return []
         expression = " OR ".join(f'"{word}"' for word in terms)
+        rows = db.execute("""
+            SELECT p.id, d.title, p.section, p.text FROM passage_search
+            JOIN passages p ON p.id = passage_search.rowid
+            JOIN documents d ON d.id = p.document_id
+            WHERE passage_search MATCH ?
+            ORDER BY bm25(passage_search, 1.5, 2.0, 1.0), p.id LIMIT ?
+        """, (expression, limit))
+        return [Source(**dict(row), retrieval="keyword") for row in rows]
+
+    def retrieval_snapshot(self, ticket: str, model: str, limit: int):
         with self.connect() as db:
+            db.execute("BEGIN")
+            keyword = self._keyword_search(db, ticket, limit)
             rows = db.execute("""
-                SELECT p.id, d.title, p.section, p.text FROM passage_search
-                JOIN passages p ON p.id = passage_search.rowid
-                JOIN documents d ON d.id = p.document_id
-                WHERE passage_search MATCH ?
-                ORDER BY bm25(passage_search, 0.55, 2.0, 1.0), p.id LIMIT 5
-            """, (expression,))
-            return [Source(**dict(row)) for row in rows]
+                SELECT p.id, d.title, p.section, p.text, e.vector
+                FROM passages p JOIN documents d ON d.id = p.document_id
+                LEFT JOIN passage_embeddings e ON e.passage_id = p.id AND e.model = ?
+                ORDER BY p.id
+            """, (model,))
+            passages = []
+            for row in rows:
+                fields = dict(row)
+                vector = fields.pop("vector")
+                passages.append((Source(**fields), vector))
+            return keyword, passages
+
+    def store_embeddings(self, model: str, vectors):
+        with self.connect() as db:
+            # A concurrent replacement may have removed a passage during inference.
+            db.executemany("""
+                INSERT OR IGNORE INTO passage_embeddings (passage_id, model, vector)
+                SELECT id, ?, ? FROM passages WHERE id = ?
+            """, ((model, vector, passage_id) for passage_id, vector in vectors.items()))
 
     def record_draft(self, work: DraftWork):
         with self.connect() as db:

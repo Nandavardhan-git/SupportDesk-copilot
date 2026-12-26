@@ -1,7 +1,7 @@
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -12,17 +12,25 @@ from starlette.concurrency import run_in_threadpool
 from .database import Database, parse_document
 from .models import DraftWork, SaveDraft, Ticket
 from .provider import DemoProvider, GroqProvider, Provider, ProviderError, SAMPLES
+from .retrieval import Mode, RetrievalError, Retriever
 
 MAX_UPLOAD = 256 * 1024
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
-def create_app(database_path: Path | None = None, provider: Provider | None = None):
+def create_app(
+    database_path: Path | None = None,
+    provider: Provider | None = None,
+    *,
+    retrieval_mode: Mode | None = None,
+):
     load_dotenv()
     db = Database(database_path or Path(os.getenv("SUPPORTDESK_DB", "data/supportdesk.sqlite3")))
+    mode = retrieval_mode or cast(Mode, os.getenv("RETRIEVAL_MODE", "keyword"))
+    retriever = Retriever(db, mode)
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if provider is None:
-        provider = GroqProvider(api_key, os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")) if api_key else DemoProvider()
+        provider = GroqProvider(api_key, os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")) if api_key else DemoProvider()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -33,7 +41,11 @@ def create_app(database_path: Path | None = None, provider: Provider | None = No
 
     @app.get("/api/config")
     def config():
-        return {"mode": "demo" if isinstance(provider, DemoProvider) else "groq", "samples": SAMPLES}
+        return {
+            "mode": "demo" if isinstance(provider, DemoProvider) else "groq",
+            "retrieval_mode": retriever.mode,
+            "samples": SAMPLES,
+        }
 
     @app.get("/api/samples/monthly-only", response_class=PlainTextResponse)
     def monthly_sample():
@@ -85,9 +97,19 @@ def create_app(database_path: Path | None = None, provider: Provider | None = No
     def record(work: DraftWork):
         return db.get_draft(db.record_draft(work))
 
+    def retrieve(ticket: str):
+        try:
+            return retriever.search(ticket)
+        except RetrievalError as error:
+            raise HTTPException(503, str(error)) from error
+
+    @app.post("/api/policies/search")
+    def search_policies(ticket: Ticket):
+        return {"sources": retrieve(ticket.ticket)}
+
     @app.post("/api/drafts/generate")
     def generate(ticket: Ticket):
-        sources = db.search(ticket.ticket)
+        sources = retrieve(ticket.ticket)
         if not sources:
             return record(DraftWork(ticket=ticket.ticket, draft="", status="manual_review",
                                     reason="No relevant policy passages were found.", sources=[]))
@@ -113,8 +135,12 @@ def create_app(database_path: Path | None = None, provider: Provider | None = No
 
     @app.post("/api/drafts/manual")
     def manual(ticket: Ticket):
+        try:
+            sources = retriever.search(ticket.ticket)
+        except RetrievalError:
+            sources = db.search(ticket.ticket)
         return record(DraftWork(ticket=ticket.ticket, draft="", status="manual_review",
-                                reason="The agent started a manual reply.", sources=db.search(ticket.ticket)))
+                                reason="The agent started a manual reply.", sources=sources))
 
     @app.get("/api/drafts")
     def drafts():

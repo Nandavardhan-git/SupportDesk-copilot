@@ -8,6 +8,7 @@ class Source(BaseModel):
     title: str
     section: str
     text: str
+    retrieval: Literal["keyword", "semantic", "both"] | None = None
 
 
 class Ticket(BaseModel):
@@ -17,7 +18,7 @@ class Ticket(BaseModel):
     @classmethod
     def validate_ticket(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("Enter a ticket before generating a draft.")
+            raise ValueError("Enter a customer message.")
         return value.strip()
 
 
